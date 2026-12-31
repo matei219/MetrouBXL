@@ -1,5 +1,7 @@
 <!DOCTYPE html>
 <html lang="ro"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-B3Lrco+CMjjrqysfWO7EUrdcRe8DCs2IrLJ8NdcEAPI='; style-src 'sha256-vVaNKb5DO5SXaCi1l3VhANxVpZ/99A50IujcAtGKozA=' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; connect-src https://api-management-discovery-production.azure-api.net https://api-management-opendata-production.azure-api.net https://api.irail.be; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -49,7 +51,7 @@ label{display:block;margin:0 0 14px}label>input,label>select{display:block;width
 <label>Direcție<select id="dir"><option value="c">Arts-Loi / Gare de l'Ouest</option><option value="s">Stockel</option></select></label>
 <label>Minute de mers până la metrou (0 = ascuns)<input id="walk" type="number" min="0" max="60" inputmode="numeric"></label>
 <label>Gară SNCB<input id="gare" autocomplete="off" required></label>
-<label>Doar trenuri spre (opțional)<input id="filt" autocomplete="off" placeholder="ex: Liège"></label>
+<label>Doar trenuri directe spre gara (opțional)<input id="filt" autocomplete="off" placeholder="ex: Louvain"></label>
 <label>Cheie API STIB (opțional)<input id="key" type="password" autocomplete="off"></label>
 <button class="go">Salvează</button> <button type="button" id="close">Închide</button>
 </form></dialog>
@@ -59,7 +61,6 @@ const S=[["Stockel",8161,8161],["Crainhem",8151,8152],["Alma",8141,8142],["Vande
 const STIB="https://api-management-discovery-production.azure-api.net/api/datasets/stibmivb/rt/WaitingTimes";
 const $=i=>document.getElementById(i),TZ="Europe/Brussels";
 const hm=t=>new Date(t).toLocaleTimeString("fr-BE",{hour:"2-digit",minute:"2-digit",timeZone:TZ});
-const low=s=>s.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
 const el=(c,t,...k)=>{const e=document.createElement("div");e.className=c;if(t!=null)e.textContent=t;e.append(...k);return e};
 const sm=(t,c="")=>{const e=document.createElement("small");e.textContent=t;e.className=c;return e};
 let C={stop:"Vandervelde",dir:"c",walk:0,gare:"Bruxelles-Central",filt:"",key:""};
@@ -95,11 +96,12 @@ async function metro(){
 async function train(){
   const g=gen;T.wait=Date.now()+60000;
   try{
-    const j=await get("https://api.irail.be/v1/liveboard?format=json&lang=fr&station="+encodeURIComponent(C.gare));
+    const E=encodeURIComponent,j=await get("https://api.irail.be/v1/"+(C.filt?"connections?format=json&lang=fr&from="+E(C.gare)+"&to="+E(C.filt):"liveboard?format=json&lang=fr&station="+E(C.gare)));
     if(g!==gen)return;
-    T.d=(j.departures?.departure||[]).map(x=>({t:x.time*1000,l:+x.delay||0,n:x.station,p:x.platform,v:x.vehicleinfo?.shortname||"",c:x.canceled!=="0"&&!!+x.canceled}));
+    const K=C.filt?(j.connection||[]).filter(c=>!+(c.vias?.number||0)&&c.departure.walking!=="1").map(c=>({...c.departure,station:c.departure.direction?.name||C.filt,a:c.arrival.time*1000+(+c.arrival.delay||0)*1000,canceled:+c.departure.canceled||+c.arrival.canceled?"1":"0"})):j.departures?.departure||[];
+    T.d=K.map(x=>({t:x.time*1000,l:+x.delay||0,n:x.station,p:x.platform,v:x.vehicleinfo?.shortname||"",a:x.a||0,c:!!+x.canceled}));
     T.at=Date.now();T.err="";
-  }catch(e){if(g!==gen)return;T.err=e.s===400||e.s===404?"Gara nu a fost găsită. Verifică numele în Setări.":"Nu pot citi datele SNCB ("+(e.s?e.message:"rețea")+")."}
+  }catch(e){if(g!==gen)return;T.err="Nu pot citi datele SNCB. Verifică internetul și numele gărilor din Setări."}
   draw()}
 
 function draw(){
@@ -116,14 +118,14 @@ function draw(){
   if(M.err)a.push(el("msg err",M.err));
   else if(!m.length)a.push(el("msg",M.at?"Nicio plecare anunțată acum.":"Se încarcă…"));
   $("mb").replaceChildren(...a);
-  const f=low(C.filt.trim()),r=T.d.filter(x=>x.t+x.l*1000>n-30000&&(!f||low(x.n).includes(f))).slice(0,6),b=[];
+  const r=T.d.filter(x=>x.t+x.l*1000>n-30000).slice(0,6),b=[];
   for(const x of r){
-    const d=el("d",x.n,sm(x.c?x.v+" · anulat":x.l>=60?x.v+" · +"+Math.round(x.l/60)+" min":x.v,x.c||x.l>=60?"late":""));
+    const d=el("d",x.n,sm(x.v+(x.c?" · anulat":(x.l>=60?" · +"+Math.round(x.l/60)+" min":"")+(x.a?" · ajunge "+hm(x.a):"")),x.c||x.l>=60?"late":""));
     b.push(el("row led"+(x.c?" off":""),null,el("t",hm(x.t)),d,el("plat",x.p||"?")))}
   if(T.err)b.push(el("msg err",T.err));
-  else if(!r.length)b.push(el("msg",T.at?"Niciun tren în lista curentă.":"Se încarcă…"));
+  else if(!r.length)b.push(el("msg",T.at?C.filt?"Niciun tren direct găsit acum.":"Niciun tren în lista curentă.":"Se încarcă…"));
   $("tb").replaceChildren(...b);
-  $("st").textContent=M.at?"Metrou actualizat la "+hm(M.at)+".":""}
+  $("st").textContent=(M.at?"Metrou actualizat la "+hm(M.at)+". ":"")+(T.at?"Trenuri actualizate la "+hm(T.at)+".":"")}
 
 function tick(){if(document.hidden)return;const n=Date.now();if(n>=M.wait)metro();if(n>=T.wait)train();draw()}
 async function wake(){try{if(!document.hidden&&(!lock||lock.released))lock=await navigator.wakeLock?.request("screen")}catch{}}
