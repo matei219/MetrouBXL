@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="ro"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Plecări">
+<meta name="theme-color" content="#0b0b0b">
+<title>Plecări</title>
+<link href="https://fonts.googleapis.com/css2?family=Doto:wght@900&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--led:#ffb000;--dim:#a87a1c;--red:#ff5a45;--line:#2a2a2a}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:#0b0b0b;color:var(--led);font:16px/1.4 Inter,system-ui,sans-serif;min-height:100dvh;display:flex;flex-direction:column;padding:max(16px,env(safe-area-inset-top)) max(20px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(20px,env(safe-area-inset-left))}
+.led{font-family:Doto,ui-monospace,monospace;font-weight:900}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+#clock{font-size:clamp(28px,4vw,44px)}
+button,input,select{font:inherit;font-size:16px;min-height:44px;border-radius:8px;border:1px solid #555;background:#1a1a1a;color:#eee;padding:0 14px}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--led)}
+main{flex:1;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px;margin-top:12px}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}}
+h2{margin:0 0 6px;font-size:18px;font-weight:600;color:#eee}
+.row{display:grid;align-items:center;gap:14px;border-top:1px solid var(--line);padding:14px 0}
+#metro .row{grid-template-columns:auto minmax(0,1fr) auto}
+#metro .min{font-size:clamp(64px,10vw,128px);line-height:1;white-space:nowrap}
+#metro .dest{font-size:clamp(20px,2.6vw,32px);line-height:1.1}
+.badge{width:48px;height:48px;border-radius:8px;display:grid;place-items:center;font-weight:600;font-size:26px;color:#fff;background:#b5378c}
+.badge.l5{background:#f6a90b;color:#000}
+#train .row{grid-template-columns:5.2ch minmax(0,1fr) auto;font-size:clamp(20px,2.4vw,30px);line-height:1.1}
+.plat{border:2px solid var(--dim);border-radius:6px;padding:2px 8px}
+.late,.err{color:var(--red)}.off .t,.off .d{text-decoration:line-through}
+small{display:block;font:14px/1.4 Inter,system-ui,sans-serif;color:var(--dim)}
+.msg{padding:16px 0;color:#ccc;border-top:1px solid var(--line)}
+footer{font-size:13px;color:#999;padding-top:10px}
+dialog{background:#161616;color:#eee;border:1px solid #555;border-radius:12px;width:min(480px,92vw);max-height:90dvh;overflow:auto}
+dialog::backdrop{background:#000b}
+label{display:block;margin:0 0 14px}label>input,label>select{display:block;width:100%;margin-top:4px}
+.go{background:var(--led);color:#000;font-weight:600;border:0}
+</style></head><body>
+<header><div id="clock" class="led"></div><button id="open">Setări</button></header>
+<main>
+<section id="metro"><h2 id="mh"></h2><div id="mb"></div></section>
+<section id="train"><h2 id="th"></h2><div id="tb"></div></section>
+</main>
+<footer><span id="st"></span> Date: STIB-MIVB (Belgian Mobility), iRail.</footer>
+<dialog id="dlg"><form id="f">
+<label>Stație metrou (linia 1)<select id="stop"></select></label>
+<label>Direcție<select id="dir"><option value="c">Arts-Loi / Gare de l'Ouest</option><option value="s">Stockel</option></select></label>
+<label>Minute de mers până la metrou (0 = ascuns)<input id="walk" type="number" min="0" max="60" inputmode="numeric"></label>
+<label>Gară SNCB<input id="gare" autocomplete="off" required></label>
+<label>Doar trenuri spre (opțional)<input id="filt" autocomplete="off" placeholder="ex: Liège"></label>
+<label>Cheie API STIB (opțional)<input id="key" type="password" autocomplete="off"></label>
+<button class="go">Salvează</button> <button type="button" id="close">Închide</button>
+</form></dialog>
+<script>
+{
+const S=[["Stockel",8161,8161],["Crainhem",8151,8152],["Alma",8141,8142],["Vandervelde",8131,8132],["Roodebeek",8121,8122],["Tomberg",8111,8112],["Gribaumont",8101,8102],["Joséphine-Charlotte",8091,8092],["Montgomery",8081,8082],["Merode",8071,8072],["Schuman",8061,8062],["Maelbeek",8051,8052],["Arts-Loi",8041,8042],["Parc",8031,8032],["Gare Centrale",8021,8022],["De Brouckère",8011,8012],["Sainte-Catherine",8271,8272],["Comte de Flandre",8281,8282],["Étangs Noirs",8291,8292],["Beekkant",8741,8742],["Gare de l'Ouest",8731,8733]];
+const STIB="https://api-management-discovery-production.azure-api.net/api/datasets/stibmivb/rt/WaitingTimes";
+const $=i=>document.getElementById(i),TZ="Europe/Brussels";
+const hm=t=>new Date(t).toLocaleTimeString("fr-BE",{hour:"2-digit",minute:"2-digit",timeZone:TZ});
+const low=s=>s.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+const el=(c,t,...k)=>{const e=document.createElement("div");e.className=c;if(t!=null)e.textContent=t;e.append(...k);return e};
+const sm=(t,c="")=>{const e=document.createElement("small");e.textContent=t;e.className=c;return e};
+let C={stop:"Vandervelde",dir:"c",walk:0,gare:"Bruxelles-Central",filt:"",key:""};
+try{C={...C,...JSON.parse(localStorage.getItem("plecari")||"{}")}}catch{}
+let M={d:[],at:0,err:"",wait:0},T={d:[],at:0,err:"",wait:0},gen=0,lock=null;
+
+const get=async u=>{
+  const a=new AbortController(),k=setTimeout(()=>a.abort(),12000);
+  try{const r=await fetch(u,{cache:"no-store",signal:a.signal});
+    if(!r.ok)throw Object.assign(Error("eroare "+r.status),{s:r.status});return await r.json()}
+  finally{clearTimeout(k)}};
+
+async function metro(){
+  const g=gen,s=S.find(x=>x[0]===C.stop)||S[3];
+  M.wait=Date.now()+(C.key?30000:90000);
+  try{
+    const q="?limit=20&where="+encodeURIComponent(`pointid="${s[C.dir==="c"?1:2]}"`);
+    let j;
+    if(C.key)try{j=await get(STIB.replace("discovery","opendata")+q+"&bmc-partner-key="+encodeURIComponent(C.key))}catch{}
+    if(!j)j=await get(STIB+q);
+    if(g!==gen)return;
+    const d=[];
+    for(const r of j.results||[]){
+      const p=typeof r.passingtimes==="string"?JSON.parse(r.passingtimes):r.passingtimes||[];
+      for(const x of p)if(x.expectedArrivalTime)d.push({t:+new Date(x.expectedArrivalTime),l:String(x.lineId||r.lineid),n:x.destination?.fr||""});
+    }
+    M.d=d.sort((a,b)=>a.t-b.t);M.at=Date.now();M.err="";
+  }catch(e){if(g!==gen)return;
+    M.err=e.s===429||e.s===403?"Limita zilnică STIB atinsă. Adaugă o cheie gratuită în Setări.":"Nu pot citi datele STIB ("+(e.s?e.message:"rețea")+").";
+    if(e.s===429||e.s===403)M.wait=Date.now()+600000}
+  draw()}
+
+async function train(){
+  const g=gen;T.wait=Date.now()+60000;
+  try{
+    const j=await get("https://api.irail.be/v1/liveboard?format=json&lang=fr&station="+encodeURIComponent(C.gare));
+    if(g!==gen)return;
+    T.d=(j.departures?.departure||[]).map(x=>({t:x.time*1000,l:+x.delay||0,n:x.station,p:x.platform,v:x.vehicleinfo?.shortname||"",c:x.canceled!=="0"&&!!+x.canceled}));
+    T.at=Date.now();T.err="";
+  }catch(e){if(g!==gen)return;T.err=e.s===400||e.s===404?"Gara nu a fost găsită. Verifică numele în Setări.":"Nu pot citi datele SNCB ("+(e.s?e.message:"rețea")+")."}
+  draw()}
+
+function draw(){
+  const n=Date.now();
+  $("clock").textContent=hm(n);
+  $("mh").textContent=C.stop+" → "+(C.dir==="c"?"Arts-Loi":"Stockel");
+  $("th").textContent="Trenuri din "+C.gare+(C.filt?" spre "+C.filt:"");
+  const m=M.d.filter(x=>x.t>n-20000).slice(0,2),a=[];
+  for(const x of m){
+    const k=Math.max(0,Math.floor((x.t-n)/60000)),b=el("badge"+(x.l==="5"?" l5":""),x.l),d=el("dest led",x.n);
+    let w=hm(x.t);
+    if(+C.walk){const q=Math.floor((x.t-n)/60000-C.walk);w+=q<0?" · nu-l mai prinzi":q===0?" · pleacă acum":" · pleacă în "+q+" min"}
+    d.append(sm(w));a.push(el("row",null,b,d,el("min led",k?k+"'":"0'")))}
+  if(M.err)a.push(el("msg err",M.err));
+  else if(!m.length)a.push(el("msg",M.at?"Nicio plecare anunțată acum.":"Se încarcă…"));
+  $("mb").replaceChildren(...a);
+  const f=low(C.filt.trim()),r=T.d.filter(x=>x.t+x.l*1000>n-30000&&(!f||low(x.n).includes(f))).slice(0,6),b=[];
+  for(const x of r){
+    const d=el("d",x.n,sm(x.c?x.v+" · anulat":x.l>=60?x.v+" · +"+Math.round(x.l/60)+" min":x.v,x.c||x.l>=60?"late":""));
+    b.push(el("row led"+(x.c?" off":""),null,el("t",hm(x.t)),d,el("plat",x.p||"?")))}
+  if(T.err)b.push(el("msg err",T.err));
+  else if(!r.length)b.push(el("msg",T.at?"Niciun tren în lista curentă.":"Se încarcă…"));
+  $("tb").replaceChildren(...b);
+  $("st").textContent=M.at?"Metrou actualizat la "+hm(M.at)+".":""}
+
+function tick(){if(document.hidden)return;const n=Date.now();if(n>=M.wait)metro();if(n>=T.wait)train();draw()}
+async function wake(){try{if(!document.hidden&&(!lock||lock.released))lock=await navigator.wakeLock?.request("screen")}catch{}}
+document.addEventListener("visibilitychange",()=>{tick();wake()});
+document.addEventListener("click",wake);
+$("stop").append(...S.map(s=>new Option(s[0],s[0])));
+$("open").onclick=()=>{for(const k in C)$(k).value=C[k];$("dlg").showModal()};
+$("close").onclick=()=>$("dlg").close();
+$("f").onsubmit=e=>{e.preventDefault();for(const k in C)C[k]=$(k).value.trim();C.walk=+C.walk||0;
+  try{localStorage.setItem("plecari",JSON.stringify(C))}catch{}
+  gen++;M={d:[],at:0,err:"",wait:0};T={d:[],at:0,err:"",wait:0};$("dlg").close();tick()};
+setInterval(tick,5000);tick();wake();
+}
+</script></body></html>
